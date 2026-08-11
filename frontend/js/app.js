@@ -1,0 +1,577 @@
+import { Board } from "./board.js";
+import { initEngine, evaluate, prefetch } from "./engine.js";
+import {
+  scoreToCp,
+  moverValue,
+  cpLoss,
+  labelFor,
+  formatCpl,
+  gameRating,
+} from "./eval.js";
+
+const REVEAL = 10; // half-moves revealed before guessing starts
+
+const $ = (id) => document.getElementById(id);
+const screens = {
+  upload: $("screen-upload"),
+  games: $("screen-games"),
+  train: $("screen-train"),
+  done: $("screen-done"),
+};
+
+const S = {
+  games: [],
+  gameIdx: -1,
+  game: null,
+  moves: [],
+  ply: 0,
+  phase: "idle", // 'guess' | 'feedback' | 'short'
+  guessUci: null,
+  verdicts: [],
+  stats: { correct: 0, guessed: 0, revealed: 0, cpLoss: 0, labels: {} },
+  trainAll: false,
+  analyzing: false,
+};
+
+let engineOk = false;
+
+function showScreen(name) {
+  for (const [key, el] of Object.entries(screens)) {
+    el.hidden = key !== name;
+  }
+  if (name === "train") window.scrollTo(0, 0);
+}
+
+function setStatus(text, isError = false) {
+  $("status").textContent = text;
+  $("status").style.color = isError ? "var(--red)" : "";
+}
+
+async function apiPost(url, body) {
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+  return j;
+}
+const fenAfter = (fen, uci) => apiPost("/api/fen-after", { fen, uci }).then((j) => j.fen);
+const sanFor = (fen, uci) => apiPost("/api/san", { fen, uci }).then((j) => j.san);
+
+function pawnStr(cp) {
+  const p = cp / 100;
+  if (p === 0) return "0.00";
+  return (p > 0 ? "+" : "") + p.toFixed(2);
+}
+
+/* ---------------- Upload / game list ---------------- */
+
+async function loadPgn() {
+  const pgn = $("pgn-input").value.trim();
+  if (!pgn) {
+    $("upload-error").textContent = "Paste a PGN first.";
+    $("upload-error").hidden = false;
+    return;
+  }
+  $("upload-error").hidden = true;
+  $("load-pgn").disabled = true;
+  setStatus("Parsing PGN…");
+  try {
+    const j = await apiPost("/api/games", { pgn });
+    S.games = j.games;
+    S.gameIdx = -1;
+    showScreen("games");
+    renderGameList();
+    setStatus(`Found ${j.count} game${j.count === 1 ? "" : "s"}`);
+  } catch (e) {
+    $("upload-error").textContent = "Failed to parse PGN: " + e.message;
+    $("upload-error").hidden = false;
+    setStatus("", false);
+  } finally {
+    $("load-pgn").disabled = false;
+  }
+}
+
+function renderGameList() {
+  const list = $("game-list");
+  list.textContent = "";
+  S.games.forEach((g, i) => {
+    const item = document.createElement("div");
+    item.className = "game-item";
+    const names = document.createElement("div");
+    names.className = "names";
+    names.innerHTML = `<div>${esc(g.white)} <span class="vs">vs</span> ${esc(g.black)}</div>`;
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const info = [g.opening, g.event, g.date].filter(Boolean).join(" · ");
+    meta.innerHTML = `<div class="result-badge">${esc(g.result)}</div><div>${esc(info)}</div>`;
+    item.appendChild(names);
+    item.appendChild(meta);
+    item.addEventListener("click", () => startGame(i));
+    list.appendChild(item);
+  });
+}
+
+function esc(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/* ---------------- Engine ---------------- */
+
+async function bootEngine() {
+  setStatus("Loading Stockfish (WASM)…");
+  try {
+    await initEngine((msg) => setStatus("Engine error: " + msg, true));
+    engineOk = true;
+    setStatus("Engine ready");
+  } catch (e) {
+    engineOk = false;
+    setStatus("Engine unavailable: " + e.message, true);
+  }
+}
+
+/* ---------------- Training ---------------- */
+
+function startGame(idx, trainAll) {
+  S.gameIdx = idx;
+  S.trainAll = !!trainAll;
+  loadGame();
+}
+
+function loadGame() {
+  const g = S.games[S.gameIdx];
+  S.game = g;
+  S.moves = g.moves;
+  S.ply = 0;
+  S.verdicts = new Array(S.moves.length).fill(null);
+  S.stats = { correct: 0, guessed: 0, revealed: 0, cpLoss: 0, labels: {} };
+  S.phase = "guess";
+  S.analyzing = false;
+  S.guessUci = null;
+
+  $("game-meta").textContent = "";
+  $("feedback").hidden = true;
+  renderMeta();
+
+  showScreen("train");
+  renderMoveList();
+
+  if (S.moves.length <= REVEAL) {
+    finishGame(false);
+    return;
+  }
+  S.ply = REVEAL;
+  presentPosition();
+  prefetchAround(REVEAL);
+}
+
+function renderMeta() {
+  const g = S.game;
+  const meta = `${
+    g.event && g.event !== "?" ? g.event + " · " : ""
+  }${g.white} ${g.result} ${g.black}`;
+  $("game-meta").innerHTML = `<div class="title">${esc(g.white)} — ${esc(g.black)}</div>
+    <div class="sub">${esc(meta)}</div><div class="sub">${esc(g.opening || "")}${g.eco ? " · " + esc(g.eco) : ""}</div>`;
+}
+
+function presentPosition() {
+  const p = S.ply;
+  const entry = S.moves[p];
+  const fen = entry.fen;
+  boardPos(fen);
+  board.setLegal(entry.legal);
+  board.setLastMove(p > 0 ? lastMoveFromTo(p - 1) : null);
+  board.setSelected(null);
+  S.phase = "guess";
+  S.analyzing = false;
+  S.guessUci = null;
+
+  const mvNum = Math.floor(p / 2) + 1;
+  const who = entry.turn === "w" ? "White" : "Black";
+  $("btn-continue").hidden = true;
+  $("btn-reveal").hidden = false;
+  $("feedback").hidden = true;
+  setStatus(`Move ${mvNum} — ${who} to play. Guess the move!`);
+  renderMoveList();
+  prefetchAround(p);
+}
+
+function lastMoveFromTo(plyIdx) {
+  const uci = S.moves[plyIdx].uci;
+  return { from: uci.slice(0, 2), to: uci.slice(2, 4) };
+}
+
+function boardPos(fen) {
+  board.setFen(fen);
+}
+
+function fenAtPly(i) {
+  return i < S.moves.length ? S.moves[i].fen : null;
+}
+
+function prefetchAround(ply) {
+  const near = [];
+  const far = [];
+  for (let i = 0; i < 2; i++) {
+    const f = fenAtPly(ply + i);
+    if (f) near.push(f);
+  }
+  for (let i = 2; i < 4; i++) {
+    const f = fenAtPly(ply + i);
+    if (f) far.push(f);
+  }
+  prefetch(near);
+  prefetch(far, { depth: 12 });
+}
+
+function onPick(from, to) {
+  if (S.phase !== "guess" || S.analyzing) return;
+  const legal = S.moves[S.ply].legal;
+  const candidates = legal.filter((u) => u.slice(0, 2) === from && u.slice(2, 4) === to);
+  if (candidates.length === 0) return;
+  let guess;
+  const promos = candidates.filter((c) => c.length === 5);
+  if (promos.length) guess = promos.find((c) => c.endsWith("q")) || promos[0];
+  else guess = candidates[0];
+  submitGuess(guess);
+}
+
+async function submitGuess(guessUci) {
+  S.analyzing = true;
+  S.guessUci = guessUci;
+  $("btn-reveal").disabled = true;
+  setStatus("Analyzing your move…");
+  const result = await computeResult(guessUci);
+  S.analyzing = false;
+  applyStats(result);
+  renderFeedback(result);
+  renderMoveList();
+  renderScoreboard();
+  $("btn-reveal").disabled = false;
+}
+
+async function computeResult(guessUci) {
+  const p = S.ply;
+  const posFen = S.moves[p].fen;
+  const masterUci = S.moves[p].uci;
+  const masterSan = S.moves[p].san;
+  const correct = guessUci === masterUci;
+
+  const out = {
+    ply: p,
+    correct,
+    masterUci,
+    masterSan,
+    guessUci,
+    guessSan: null,
+    bestUci: null,
+    bestSan: null,
+    loss: null,
+    lossVsMaster: null,
+    label: null,
+    evals: { before: null, afterMaster: null, afterGuess: null },
+    evalsOk: false,
+  };
+
+  try {
+    out.guessSan = await sanFor(posFen, guessUci);
+  } catch (e) {
+    out.guessSan = guessUci;
+  }
+
+  if (!engineOk) return out;
+
+  try {
+    const [before, afterGuess, afterMaster] = await Promise.all([
+      evaluate(posFen),
+      evaluate(await fenAfter(posFen, guessUci)),
+      evaluate(fenAtPly(p + 1) || (await fenAfter(posFen, masterUci))),
+    ]);
+    out.evals.before = before;
+    out.evals.afterGuess = afterGuess;
+    out.evals.afterMaster = afterMaster;
+    out.evalsOk = true;
+
+    out.bestUci = before.bestMove;
+    const bestValue = scoreToCp(before);
+    const guessValue = moverValue(afterGuess);
+    const masterValue = moverValue(afterMaster);
+
+    out.loss = cpLoss(bestValue, guessValue);
+    out.lossVsMaster = cpLoss(masterValue, guessValue);
+    out.label = labelFor(out.loss);
+    if (out.bestUci && out.bestUci !== guessUci) {
+      try {
+        out.bestSan = await sanFor(posFen, out.bestUci);
+      } catch (e) {
+        out.bestSan = out.bestUci;
+      }
+    }
+    return out;
+  } catch (e) {
+    console.error(e);
+    return out;
+  }
+}
+
+function applyStats(result) {
+  const st = S.stats;
+  st.guessed += 1;
+  if (result.correct) st.correct += 1;
+  if (result.loss != null) st.cpLoss += result.loss;
+  if (result.label) {
+    st.labels[result.label.name] = (st.labels[result.label.name] || 0) + 1;
+  }
+  const cls = result.correct ? "correct" : "wrong";
+  const cp = result.loss == null ? null : result.loss;
+  S.verdicts[S.ply] = { cls, cp, label: result.label ? result.label.name : null, san: result.masterSan };
+}
+
+function renderFeedback(r) {
+  $("feedback").hidden = false;
+  const head = $("feedback-head");
+  const moves = $("feedback-moves");
+  const evals = $("feedback-evals");
+  if (!head || !moves || !evals) {
+    rebuildFeedback(r);
+    return;
+  }
+  head.textContent = "";
+  moves.textContent = "";
+  evals.textContent = "";
+
+  const h = document.createElement("div");
+  if (r.correct) {
+    h.className = "head";
+    h.style.color = "var(--green)";
+    h.textContent = "Correct!";
+  } else {
+    h.className = "head";
+    h.style.color = "var(--red)";
+    h.textContent = "Wrong";
+  }
+  head.appendChild(h);
+
+  const mk = (label, txt, opt) => {
+    const row = document.createElement("div");
+    row.innerHTML = `<div class="label">${label}</div>`;
+    const v = document.createElement("div");
+    v.innerHTML = txt;
+    if (opt && opt.color) v.style.color = opt.color;
+    row.appendChild(v);
+    moves.appendChild(row);
+  };
+
+  mk("Your move", r.guessSan || r.guessUci, r.correct ? { color: "var(--green)" } : { color: "var(--red)" });
+  mk("Master", r.masterSan);
+
+  let ev = "";
+  if (r.evalsOk) {
+    const before = r.evals.before;
+    const bestKnown = pawnStr(scoreToCp(before));
+    const masterP = pawnStr(moverValue(r.evals.afterMaster));
+    const guessP = pawnStr(moverValue(r.evals.afterGuess));
+    ev += `Best: ${esc(r.bestUci ? displaySan(r.bestSan, r.bestUci) : "--")} (${bestKnown})<br>`;
+    ev += `Master: ${r.masterSan} → ${masterP}<br>`;
+    ev += `You: ${esc(r.guessSan || r.guessUci)} → ${guessP}<br>`;
+    ev += `<b>Loss vs engine best: ${formatCpl(r.loss)}</b> `;
+    if (r.label) ev += `<span class="badge" style="background:${r.label.color}">${r.label.name.toUpperCase()}</span>`;
+    if (!r.correct) {
+      ev += `<br>Loss vs master's move: ${formatCpl(r.lossVsMaster)}`;
+    } else if (r.bestUci && r.bestUci === r.masterUci) {
+      ev += "<br>Master played the engine's #1 pick.";
+    }
+  } else {
+    ev = "Engine evaluation unavailable.";
+  }
+  evals.innerHTML = `<div class="evals">${ev}</div>`;
+
+  $("btn-continue").hidden = false;
+}
+
+function displaySan(san, uci) {
+  return san || uci;
+}
+
+function rebuildFeedback(r) {
+  // fallback rendering into placeholder-free DOM
+  const f = $("feedback");
+  f.innerHTML = "";
+  const h = document.createElement("div");
+  h.className = "head";
+  h.textContent = r.correct ? "Correct!" : "Wrong";
+  h.style.color = r.correct ? "var(--green)" : "var(--red)";
+  f.appendChild(h);
+
+  const moves = document.createElement("div");
+  moves.className = "moves";
+  moves.innerHTML = `<div><div class="label">Your move</div><div>${esc(r.guessSan || r.guessUci)}</div></div>
+    <div><div class="label">Master</div><div>${esc(r.masterSan)}</div></div>`;
+  f.appendChild(moves);
+
+  const ev = document.createElement("div");
+  ev.className = "evals";
+  let t = r.evalsOk
+    ? `Best: ${esc(r.bestUci ? displaySan(r.bestSan, r.bestUci) : "--")} (${pawnStr(scoreToCp(r.evals.before))}) · You: ${pawnStr(moverValue(r.evals.afterGuess))} · <b>Loss ${formatCpl(r.loss)}</b>`
+    : "Engine evaluation unavailable.";
+  if (r.label) t += ` <span class="badge" style="background:${r.label.color}">${r.label.name.toUpperCase()}</span>`;
+  ev.innerHTML = t;
+  f.appendChild(ev);
+  $("btn-continue").hidden = false;
+}
+
+function revealSkip() {
+  if (S.phase !== "guess" || S.analyzing) return;
+  S.stats.revealed += 1;
+  S.verdicts[S.ply] = { cls: "revealed", cp: null, label: null, san: S.moves[S.ply].san };
+  advance();
+}
+
+function advance() {
+  S.ply += 1;
+  if (S.ply >= S.moves.length) {
+    finishGame(true);
+    return;
+  }
+  renderMoveList();
+  presentPosition();
+}
+
+function finishGame(played) {
+  S.phase = "done";
+  showScreen("done");
+  const g = S.game;
+  $("done-title").textContent = `${g.white} — ${g.black}: ${g.result}`;
+  const st = S.stats;
+  const rating = gameRating(st);
+
+  let html = "";
+  if (!played) {
+    html = "<p>This game has too few moves for guess-the-move training.</p>";
+  } else {
+    const labelRows = Object.entries(st.labels)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join(" · ");
+    html = `<div class="big">${esc(rating.grade)}</div>
+      <div>Correct guesses: <b>${st.correct}</b> / ${st.guessed} (${rating.pct.toFixed(0)}%)</div>
+      <div>Revealed (skipped): ${st.revealed}</div>
+      <div>Total centipawn loss: <b>${formatCpl(st.cpLoss)}</b> · Average: ${formatCpl(rating.avg)} per move</div>
+      ${labelRows ? `<div class="sub">${esc(labelRows)}</div>` : ""}`;
+
+    const wrong = [];
+    S.verdicts.forEach((v, i) => {
+      if (v && (v.cls === "wrong" || (v.cls === "correct" && v.label))) {
+        wrong.push({ i, v });
+      }
+    });
+    if (wrong.length) {
+      html += `<h3>Missed moves</h3><div style="max-height:30vh;overflow:auto">`;
+      for (const { i, v } of wrong) {
+        const num = Math.floor(i / 2) + 1;
+        const mover = i % 2 === 0 ? "W" : "B";
+        html += `<div>${num}.${mover === "W" ? " " + v.san : " .. " + v.san}  —  ${
+          v.cp != null ? formatCpl(v.cp) : "--"
+        }${v.label ? " (" + v.label + ")" : ""}</div>`;
+      }
+      html += `</div>`;
+    }
+  }
+  $("done-summary").innerHTML = html;
+
+  const more = S.trainAll && S.gameIdx + 1 < S.games.length;
+  $("btn-next-game").hidden = !more;
+  $("btn-replay").hidden = false;
+  if (more) $("btn-next-game").textContent = `Next game (${g.black} → ${S.games[S.gameIdx + 1].black})`;
+}
+
+/* ---------------- Move list ---------------- */
+
+function renderMoveList() {
+  const el = $("move-list");
+  el.textContent = "";
+  if (!S.moves.length) return;
+  let num = 1;
+  let buf = [];
+  for (let i = 0; i < S.moves.length; i++) {
+    const san = S.moves[i].san;
+    const v = S.verdicts[i];
+    let cls = "";
+    let title = "";
+    if (v && v.cls) {
+      cls = v.cls; // correct | wrong | revealed
+      title = v.cp != null ? formatCpl(v.cp) + (v.label ? " (" + v.label + ")" : "") : "";
+    }
+    if (i === S.ply) cls += " current";
+    const span = document.createElement("span");
+    span.className = "move " + cls;
+    span.title = title;
+    span.textContent = san;
+
+    if (i % 2 === 0) {
+      buf = [String(num) + ".", span];
+    } else {
+      buf.push(span);
+      appendMoves(el, buf);
+      buf = [];
+      num += 1;
+    }
+  }
+  if (buf.length) appendMoves(el, buf);
+}
+
+function appendMoves(el, nodes) {
+  const line = document.createElement("span");
+  line.style.whiteSpace = "nowrap";
+  for (const n of nodes) {
+    if (typeof n === "string") {
+      const t = document.createElement("span");
+      t.className = "move";
+      t.textContent = n;
+      line.appendChild(t);
+    } else {
+      line.appendChild(n);
+    }
+  }
+  el.appendChild(line);
+}
+
+function renderScoreboard() {
+  const st = S.stats;
+  $("score-correct").textContent = st.guessed ? `${st.correct}/${st.guessed}` : "–";
+  $("score-loss").textContent = st.guessed ? formatCpl(st.cpLoss) : "–";
+  $("score-avg").textContent = st.guessed ? formatCpl(Math.round(st.cpLoss / st.guessed)) : "–";
+}
+
+/* ---------------- Wiring ---------------- */
+
+const board = new Board($("board"), { onPick, onSelect: () => {} });
+
+$("load-pgn").addEventListener("click", loadPgn);
+$("pgn-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  $("pgn-input").value = await file.text();
+});
+$("btn-back-upload").addEventListener("click", () => showScreen("upload"));
+$("btn-train-all").addEventListener("click", () => {
+  if (!S.games.length) return;
+  startGame(0, true);
+});
+$("btn-reveal").addEventListener("click", revealSkip);
+$("btn-continue").addEventListener("click", advance);
+$("btn-back-games").addEventListener("click", () => {
+  renderGameList();
+  showScreen("games");
+});
+$("btn-next-game").addEventListener("click", () => {
+  S.gameIdx += 1;
+  loadGame();
+});
+$("btn-replay").addEventListener("click", () => loadGame());
+
+bootEngine();
