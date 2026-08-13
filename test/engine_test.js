@@ -1,6 +1,6 @@
 // Deno smoke test for the Stockfish WASM engine wrapper.
-// Run from the repo root:  deno run --allow-read --allow-write frontend/js/vendor/../..  (see README / below)
-import { initEngine, evaluate } from "../frontend/js/engine.js";
+// Run from the repo root:  deno run --allow-read --allow-write test/engine_test.js
+import { initEngine, evaluate } from "../js/engine.js";
 
 const t0 = performance.now();
 console.log("initEngine() …");

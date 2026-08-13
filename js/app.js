@@ -1,5 +1,6 @@
 import { Board } from "./board.js";
 import { initEngine, evaluate, prefetch } from "./engine.js";
+import { parsePgnText, fenAfter, sanFor } from "./pgn.js";
 import {
   scoreToCp,
   moverValue,
@@ -47,19 +48,6 @@ function setStatus(text, isError = false) {
   $("status").style.color = isError ? "var(--red)" : "";
 }
 
-async function apiPost(url, body) {
-  const r = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
-  return j;
-}
-const fenAfter = (fen, uci) => apiPost("/api/fen-after", { fen, uci }).then((j) => j.fen);
-const sanFor = (fen, uci) => apiPost("/api/san", { fen, uci }).then((j) => j.san);
-
 function pawnStr(cp) {
   const p = cp / 100;
   if (p === 0) return "0.00";
@@ -79,12 +67,11 @@ async function loadPgn() {
   $("load-pgn").disabled = true;
   setStatus("Parsing PGN…");
   try {
-    const j = await apiPost("/api/games", { pgn });
-    S.games = j.games;
+    S.games = parsePgnText(pgn);
     S.gameIdx = -1;
     showScreen("games");
     renderGameList();
-    setStatus(`Found ${j.count} game${j.count === 1 ? "" : "s"}`);
+    setStatus(`Found ${S.games.length} game${S.games.length === 1 ? "" : "s"}`);
   } catch (e) {
     $("upload-error").textContent = "Failed to parse PGN: " + e.message;
     $("upload-error").hidden = false;
@@ -279,7 +266,7 @@ async function computeResult(guessUci) {
   };
 
   try {
-    out.guessSan = await sanFor(posFen, guessUci);
+    out.guessSan = sanFor(posFen, guessUci);
   } catch (e) {
     out.guessSan = guessUci;
   }
@@ -287,10 +274,12 @@ async function computeResult(guessUci) {
   if (!engineOk) return out;
 
   try {
+    const afterGuessFen = fenAfter(posFen, guessUci);
+    const afterMasterFen = fenAtPly(p + 1) || fenAfter(posFen, masterUci);
     const [before, afterGuess, afterMaster] = await Promise.all([
       evaluate(posFen),
-      evaluate(await fenAfter(posFen, guessUci)),
-      evaluate(fenAtPly(p + 1) || (await fenAfter(posFen, masterUci))),
+      evaluate(afterGuessFen),
+      evaluate(afterMasterFen),
     ]);
     out.evals.before = before;
     out.evals.afterGuess = afterGuess;
@@ -307,7 +296,7 @@ async function computeResult(guessUci) {
     out.label = labelFor(out.loss);
     if (out.bestUci && out.bestUci !== guessUci) {
       try {
-        out.bestSan = await sanFor(posFen, out.bestUci);
+        out.bestSan = sanFor(posFen, out.bestUci);
       } catch (e) {
         out.bestSan = out.bestUci;
       }

@@ -5,18 +5,15 @@ and get instant feedback — was it the master's move, and how good was your mov
 in the engine's eyes (centipawn loss, labelled great / good / inaccuracy /
 mistake / blunder).
 
-No build tooling required: the frontend is plain HTML/CSS/JS served by FastAPI,
-and the chess engine (Stockfish 16) runs entirely in the browser as WebAssembly.
+No build tooling required: the app is plain HTML/CSS/JS, fully static, and the
+chess engine (Stockfish 16) runs entirely in the browser as WebAssembly.
 
-## Running
+## Running locally
 
-Requires Python 3.10+ (and a modern browser — Firefox or Chrome).
+Requires a modern browser (Firefox or Chrome) — no Python, Node or build step.
 
 ```bash
-cd backend
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn main:app --port 8000
+python3 -m http.server 8000
 ```
 
 Open http://localhost:8000, paste or pick a PGN, click a game, and guess away.
@@ -25,51 +22,56 @@ The first 5 moves (10 half-moves) are revealed; after that every move is
 up for prediction. You can also hit **Reveal move** to skip one without
 scoring.
 
+## Deploying to Vercel
+
+`vercel.json` makes the site static-hostable:
+
+- `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp` on all responses, so the WASM
+  engine's pthread build can use `SharedArrayBuffer`.
+- Long-lived immutable caching for `js/vendor/`.
+
+Push the repo to GitHub, then import it in the Vercel dashboard (framework
+"Other", no build command needed), or run `vercel --prod` from this directory.
+
 ## How it works
 
-- **`backend/`** — FastAPI. `POST /api/games` parses a PGN with `python-chess`
-  and returns every position as a FEN plus its legal moves; `POST /api/fen-after`
-  and `POST /api/san` help the frontend evaluate arbitrary guesses. The server
-  also serves the static frontend and sets `Cross-Origin-Opener-Policy` /
-  `Cross-Origin-Embedder-Policy` headers so the WASM engine can use
-  `SharedArrayBuffer` (required by its pthread build).
-- **`frontend/`** — vanilla JS modules. `board.js` renders an SVG board and
-  handles click-move input; `engine.js` is a thin UCI wrapper around the
-  vendored Stockfish WASM with a serialized job queue + eval cache + prefetch;
-  `eval.js` converts engine scores to centipawn loss and quality labels;
-  `app.js` drives the training flow.
+- **`js/pgn.js`** parses PGNs in the browser with the vendored `chess.js`
+  library, producing per-position FENs and legal moves (matching what the old
+  Python backend returned) plus `fenAfter()` / `sanFor()` helpers.
+- **`js/board.js`** renders an SVG board and handles click-move input.
+- **`js/engine.js`** is a thin UCI wrapper around the vendored Stockfish WASM
+  with a serialized job queue + eval cache + prefetch.
+- **`js/eval.js`** converts engine scores to centipawn loss and quality labels.
+- **`js/app.js`** drives the training flow.
 - **Scoring** — for each position the engine reports the best move and its
-  value. Your guessed move (and the master's) is applied via the backend, both
-  resulting positions are evaluated, and your centipawn loss is the gap between
-  the engine-best value and your move's value.
+  value. Your guessed move (and the master's) is applied locally, both resulting
+  positions are evaluated, and your centipawn loss is the gap between the
+  engine-best value and your move's value.
 
-### Vendored engine
+### Vendored engine & library
 
-`frontend/js/vendor/` contains the published `lila-stockfish-web` build
+`js/vendor/` contains the published `lila-stockfish-web` build
 (`sf16-7.js` / `sf16-7.wasm`, AGPL-3.0) together with its NNUE network
-(`nn-ecb35f70ff2a.nnue`) so the app works fully offline with no API keys.
+(`nn-ecb35f70ff2a.nnue`) so the app works fully offline with no API keys, and
+`chess.js` (MIT, see `js/vendor/chess.js.LICENSE`).
 
 ## Tests
 
-Run with [Deno](https://deno.com) (or any browser — but no Node/npm is needed):
+Run with [Deno](https://deno.com) (no Node/npm needed):
 
 ```bash
-# engine smoke test (no server needed)
-deno run --allow-read --allow-write --allow-net test/engine_test.js
-
-# end-to-end: drives the live API + engine like the browser does
-backend/.venv/bin/uvicorn --app-dir backend main:app --port 8000 &
-deno run --allow-read --allow-write --allow-net --allow-env test/integration_test.js
+deno run --allow-read --allow-write test/engine_test.js   # engine smoke test
+deno run --allow-read test/pgn_test.js                    # client-side PGN parsing
 ```
 
 ## Layout
 
 ```
-backend/        FastAPI app (PGN parsing, move/FEN/SAN endpoints, static serving)
-frontend/
-  index.html    UI (upload → game list → training → summary screens)
-  css/          styles
-  js/           board.js, engine.js, eval.js, app.js
-  js/vendor/    sf16-7.js/.wasm + nn-ecb35f70ff2a.nnue (Stockfish 16)
+index.html      UI (upload → game list → training → summary screens)
+css/            styles
+js/             board.js, engine.js, eval.js, pgn.js, app.js
+js/vendor/      sf16-7.js/.wasm + nn-ecb35f70ff2a.nnue (Stockfish 16), chess.js
 test/           deno tests
+vercel.json     static hosting config (COOP/COEP + caching headers)
 ```
