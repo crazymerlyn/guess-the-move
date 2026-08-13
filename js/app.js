@@ -26,6 +26,7 @@ const S = {
   game: null,
   moves: [],
   ply: 0,
+  myColor: "w",
   phase: "idle", // 'guess' | 'feedback' | 'short'
   guessUci: null,
   verdicts: [],
@@ -125,8 +126,17 @@ async function bootEngine() {
 /* ---------------- Training ---------------- */
 
 function startGame(idx, trainAll) {
+  const g = S.games[idx];
+  if (!g) return;
   S.gameIdx = idx;
   S.trainAll = !!trainAll;
+  $("side-picker-note").textContent = `${g.white} — ${g.black}`;
+  $("side-picker").hidden = false;
+}
+
+function chooseSide(color) {
+  S.myColor = color;
+  $("side-picker").hidden = true;
   loadGame();
 }
 
@@ -168,24 +178,38 @@ function renderMeta() {
 
 function presentPosition() {
   const p = S.ply;
+  if (p >= S.moves.length) {
+    finishGame(true);
+    return;
+  }
   const entry = S.moves[p];
-  const fen = entry.fen;
-  boardPos(fen);
+  boardPos(entry.fen);
   board.setLegal(entry.legal);
   board.setLastMove(p > 0 ? lastMoveFromTo(p - 1) : null);
   board.setSelected(null);
   S.phase = "guess";
   S.analyzing = false;
   S.guessUci = null;
+  $("btn-continue").hidden = true;
+  $("feedback").hidden = true;
 
+  if (entry.turn !== S.myColor) {
+    autoplayOpponent(p);
+    return;
+  }
+
+  $("btn-reveal").hidden = false;
   const mvNum = Math.floor(p / 2) + 1;
   const who = entry.turn === "w" ? "White" : "Black";
-  $("btn-continue").hidden = true;
-  $("btn-reveal").hidden = false;
-  $("feedback").hidden = true;
   setStatus(`Move ${mvNum} — ${who} to play. Guess the move!`);
   renderMoveList();
   prefetchAround(p);
+}
+
+function autoplayOpponent(p) {
+  S.verdicts[p] = { cls: "opponent", cp: null, label: null, san: S.moves[p].san };
+  S.ply = p + 1;
+  presentPosition();
 }
 
 function lastMoveFromTo(plyIdx) {
@@ -446,7 +470,8 @@ function finishGame(played) {
     const labelRows = Object.entries(st.labels)
       .map(([k, v]) => `${k}: ${v}`)
       .join(" · ");
-    html = `<div class="big">${esc(rating.grade)}</div>
+    html = `<div class="sub">You played ${S.myColor === "w" ? "White" : "Black"}.</div>
+      <div class="big">${esc(rating.grade)}</div>
       <div>Correct guesses: <b>${st.correct}</b> / ${st.guessed} (${rating.pct.toFixed(0)}%)</div>
       <div>Revealed (skipped): ${st.revealed}</div>
       <div>Total centipawn loss: <b>${formatCpl(st.cpLoss)}</b> · Average: ${formatCpl(rating.avg)} per move</div>
@@ -558,9 +583,10 @@ $("btn-back-games").addEventListener("click", () => {
   showScreen("games");
 });
 $("btn-next-game").addEventListener("click", () => {
-  S.gameIdx += 1;
-  loadGame();
+  startGame(S.gameIdx + 1, S.trainAll);
 });
-$("btn-replay").addEventListener("click", () => loadGame());
+$("btn-replay").addEventListener("click", () => startGame(S.gameIdx, S.trainAll));
+$("btn-side-white").addEventListener("click", () => chooseSide("w"));
+$("btn-side-black").addEventListener("click", () => chooseSide("b"));
 
 bootEngine();

@@ -355,8 +355,51 @@ button:disabled {
   color: var(--muted);
 }
 
+.move-list .move.opponent {
+  color: var(--muted);
+  font-style: italic;
+}
+
 .move-list .move.current {
   outline: 1px solid var(--accent);
+}
+
+/* Side picker */
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+
+.overlay[hidden] {
+  display: none;
+}
+
+.modal {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 22px 26px;
+  max-width: 380px;
+  width: 90%;
+  text-align: center;
+}
+
+.modal h3 {
+  margin-top: 0;
+}
+
+.modal .hint {
+  margin-bottom: 8px;
+}
+
+.modal .row {
+  justify-content: center;
+  margin-top: 16px;
 }
 
 /* Done screen */

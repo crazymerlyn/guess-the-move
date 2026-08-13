@@ -18,9 +18,10 @@ python3 -m http.server 8000
 
 Open http://localhost:8000, paste or pick a PGN, click a game, and guess away.
 
-The first 5 moves (10 half-moves) are revealed; after that every move is
-up for prediction. You can also hit **Reveal move** to skip one without
-scoring.
+The first 5 moves (10 half-moves) are played out; then you pick which side to
+play (White or Black) and predict that side's moves — the opponent's moves are
+played for you automatically. You can also hit **Reveal move** to skip a guess
+without scoring.
 
 ## Deploying to Vercel
 

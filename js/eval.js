@@ -46,9 +46,9 @@ export function formatCpl(cp) {
 }
 
 export function gameRating(stats) {
-  if (stats.total === 0) return "No moves guessed";
-  const pct = (stats.correct / stats.total) * 100;
-  const avg = stats.total ? Math.round(stats.cpLoss / stats.total) : 0;
+  if (!stats.guessed) return { pct: 0, avg: 0, grade: "No moves guessed" };
+  const pct = (stats.correct / stats.guessed) * 100;
+  const avg = Math.round(stats.cpLoss / stats.guessed);
   let grade;
   if (pct >= 80) grade = "Outstanding — you're reading the master's mind";
   else if (pct >= 60) grade = "Great — very strong prediction";

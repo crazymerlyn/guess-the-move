@@ -18,7 +18,9 @@
           <h2>Load a PGN</h2>
           <p class="hint">
             Paste the PGN of one or more master games, or pick a file. Then
-            try to predict every move after the first 5 moves (10 half-moves).
+            pick a side and try to predict that side's moves after the first
+            5 moves (10 half-moves) are played out — the opponent's moves are
+            played for you.
           </p>
           <textarea id="pgn-input" rows="14" placeholder="[Event &quot;...&quot;]
 1. e4 e5 2. Nf3 Nc6 ..."></textarea>
@@ -80,6 +82,17 @@
         </div>
       </section>
     </main>
+
+    <div id="side-picker" class="overlay" hidden>
+      <div class="modal">
+        <h3>Which side do you want to play?</h3>
+        <p class="hint" id="side-picker-note"></p>
+        <div class="row side-row">
+          <button id="btn-side-white" class="primary">Play as White</button>
+          <button id="btn-side-black" class="primary">Play as Black</button>
+        </div>
+      </div>
+    </div>
 
     <script type="module" src="/js/app.js"></script>
   </body>
