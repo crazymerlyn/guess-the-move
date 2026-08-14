@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>#board { width: 480px; aspect-ratio: 1; }</style>
+</head>
+<body>
+<div id="board"></div>
+<script type="module">
+import { Board } from "../js/board.js";
+
+const board = new Board(document.getElementById("board"), { onPick: () => {}, onSelect: () => {} });
+const errors = [];
+window.addEventListener("error", (e) => errors.push(String(e.message)));
+
+function snapshot(label) {
+  const nodes = board.pieceNodes;
+  const out = {};
+  for (const [sq, g] of nodes) {
+    const use = g.querySelector("use");
+    out[sq] = (use ? use.getAttribute("href") : "NO-USE") + "|" + g.style.transform;
+  }
+  return { label, pieces: out, count: nodes.size };
+}
+
+const report = { errors: [], steps: [] };
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const e4Fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
+const captureFen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 3";
+const afterCaptureFen = "rnbqkbnr/pppp1ppp/8/4P3/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 3";
+const promoFen = "8/P7/8/8/8/8/8/4K2k w - - 0 1";
+const afterPromoFen = "1Q6/8/8/8/8/8/8/4K2k b - - 0 1";
+const castleFen = "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1";
+const afterCastleFen = "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1 b kq - 1 1";
+const epFen = "rnbqkbnr/pppp1ppp/8/8/2PpP3/8/PP1P1PPP/RNBQKBNR b KQkq c3 0 3";
+const afterEpFen = "rnbqkbnr/ppp2ppp/8/3pP3/8/8/PP1P1PPP/RNBQKBNR w KQkq - 0 4";
+
+try {
+  board.setFen(startFen);
+  report.steps.push(snapshot("start"));
+  await delay(50);
+
+  board.setFen(e4Fen, { from: "e2", to: "e4", uci: "e2e4" });
+  report.steps.push(snapshot("e4-immediately"));
+  await delay(400);
+  report.steps.push(snapshot("e4-settled"));
+
+  board.setFen(captureFen);
+  report.steps.push(snapshot("pre-capture"));
+  board.setFen(afterCaptureFen, { from: "e4", to: "e5", uci: "e4e5" });
+  report.steps.push(snapshot("capture-immediately"));
+  await delay(400);
+  report.steps.push(snapshot("capture-settled"));
+
+  board.setFen(promoFen);
+  report.steps.push(snapshot("pre-promo"));
+  board.setFen(afterPromoFen, { from: "a7", to: "a8", uci: "a7a8q" });
+  report.steps.push(snapshot("promo-immediately"));
+  await delay(400);
+  report.steps.push(snapshot("promo-settled"));
+
+  board.setFen(castleFen);
+  report.steps.push(snapshot("pre-castle"));
+  board.setFen(afterCastleFen, { from: "e1", to: "g1", uci: "e1g1" });
+  report.steps.push(snapshot("castle-settled"));
+  await delay(400);
+
+  board.setFen(epFen);
+  report.steps.push(snapshot("pre-ep"));
+  board.setFen(afterEpFen, { from: "e4", to: "d5", uci: "e4d5" });
+  report.steps.push(snapshot("ep-immediately"));
+  await delay(400);
+  report.steps.push(snapshot("ep-settled"));
+} catch (e) {
+  errors.push(String(e && e.stack || e));
+}
+
+report.errors.push(...errors);
+try {
+  await fetch("http://127.0.0.1:9000/log", {
+    method: "POST",
+    headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify(report, null, 1),
+  });
+} catch (e) {
+  document.title = "POST failed: " + e;
+}
+document.title = "done";
+</script>
+</body>
+</html>

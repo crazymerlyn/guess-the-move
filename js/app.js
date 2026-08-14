@@ -151,6 +151,7 @@ function loadGame() {
   S.analyzing = false;
   S.guessUci = null;
 
+  board.reset();
   $("game-meta").textContent = "";
   $("feedback").hidden = true;
   renderMeta();
@@ -183,7 +184,7 @@ function presentPosition() {
     return;
   }
   const entry = S.moves[p];
-  boardPos(entry.fen);
+  boardPos(entry.fen, p > 0 ? lastMoveFromTo(p - 1) : undefined);
   board.setLegal(entry.legal);
   board.setLastMove(p > 0 ? lastMoveFromTo(p - 1) : null);
   board.setSelected(null);
@@ -214,11 +215,11 @@ function autoplayOpponent(p) {
 
 function lastMoveFromTo(plyIdx) {
   const uci = S.moves[plyIdx].uci;
-  return { from: uci.slice(0, 2), to: uci.slice(2, 4) };
+  return { from: uci.slice(0, 2), to: uci.slice(2, 4), uci };
 }
 
-function boardPos(fen) {
-  board.setFen(fen);
+function boardPos(fen, move) {
+  board.setFen(fen, move);
 }
 
 function fenAtPly(i) {

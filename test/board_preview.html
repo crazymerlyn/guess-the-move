@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+body { background:#14151a; display:flex; gap:20px; padding:20px; font-family: sans-serif; color:#e7e9ee; }
+#board { width:480px; aspect-ratio:1; }
+#board .piece { transition: transform 2.5s cubic-bezier(0.4, 0, 0.2, 1); }
+</style>
+</head>
+<body>
+<div id="board"></div>
+<div id="note"></div>
+<script type="module">
+import { Board } from "../js/board.js";
+const board = new Board(document.getElementById("board"), { onPick: () => {}, onSelect: () => {} });
+window.board = board;
+const note = document.getElementById("note");
+board.setFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+note.textContent = "start";
+requestAnimationFrame(() => {
+  requestAnimationFrame(() => {
+    note.textContent = "mid-animation e2-e4";
+    board.setFen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", { from: "e2", to: "e4" });
+  });
+});
+</script>
+</body>
+</html>
