@@ -3,7 +3,7 @@ const FILES = "abcdefgh";
 
 const MARK_LAST = "rgba(255, 213, 51, 0.5)";
 const MARK_SELECT = "rgba(118, 160, 255, 0.45)";
-const ANIM_MS = 240;
+const ANIM_MS = 320;
 const FADE_MS = 190;
 
 const CASTLES = {
@@ -221,20 +221,24 @@ export class Board {
     use.setAttribute("href", "#cb-" + piece);
   }
 
-  _place(g, sq, animate) {
-    g.style.transition = animate ? "" : "none";
-    if (animate) {
+  _place(g, sq, animate, from) {
+    const to = transformFor(sq);
+    if (animate && from) {
+      const fromT = transformFor(from);
       g.classList.add("moving");
-      const finish = () => {
-        g.classList.remove("moving");
-        g.removeEventListener("transitionend", finish);
-      };
-      g.addEventListener("transitionend", finish);
-      g.style.transform = transformFor(sq);
+      g.style.transform = to;
+      for (const a of g.getAnimations()) a.cancel();
+      g.animate(
+        [
+          { transform: fromT, offset: 0 },
+          { transform: to, offset: 1 },
+        ],
+        { duration: ANIM_MS, easing: "cubic-bezier(0.4, 0, 0.2, 1)" }
+      ).addEventListener("finish", () => g.classList.remove("moving"));
     } else {
       g.classList.remove("moving");
-      g.style.transform = transformFor(sq);
-      void g.getBoundingClientRect();
+      g.style.transform = to;
+      if (!animate) void g.getBoundingClientRect();
     }
   }
 
@@ -279,7 +283,7 @@ export class Board {
 
       this.pieceNodes.delete(from);
       this.pieceNodes.set(to, node);
-      this._place(node, to, true);
+      this._place(node, to, true, from);
       node.parentNode.appendChild(node);
       placed.add(to);
     }

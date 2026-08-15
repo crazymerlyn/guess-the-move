@@ -339,7 +339,6 @@ input[type="file"]::file-selector-button {
 }
 
 #board .piece {
-  transition: transform 0.24s cubic-bezier(0.4, 0, 0.2, 1);
   filter: url(#piece-shadow);
 }
 
