@@ -45,6 +45,7 @@ const S = {
 };
 
 let engineOk = false;
+let justScored = -1; // ply index scored in the most recent render, or -1
 
 function showScreen(name) {
   for (const [key, el] of Object.entries(screens)) {
@@ -222,6 +223,7 @@ function loadGame() {
   S.phase = "guess";
   S.analyzing = false;
   S.guessUci = null;
+  justScored = -1;
 
   board.reset();
   $("game-meta").textContent = "";
@@ -333,6 +335,7 @@ async function submitGuess(guessUci) {
   const result = await computeResult(guessUci);
   S.analyzing = false;
   applyStats(result);
+  justScored = S.ply;
   renderFeedback(result);
   renderMoveList();
   renderScoreboard();
@@ -515,6 +518,7 @@ function revealSkip() {
   if (S.phase !== "guess" || S.analyzing) return;
   S.stats.revealed += 1;
   S.verdicts[S.ply] = { cls: "revealed", cp: null, label: null, san: S.moves[S.ply].san };
+  justScored = S.ply;
   advance();
 }
 
@@ -587,6 +591,7 @@ function renderMoveList() {
   if (!S.moves.length) return;
   let num = 1;
   let buf = [];
+  let curEl = null;
   for (let i = 0; i < S.moves.length; i++) {
     const san = S.moves[i].san;
     const v = S.verdicts[i];
@@ -596,11 +601,13 @@ function renderMoveList() {
       cls = v.cls; // correct | wrong | revealed
       title = v.cp != null ? formatCpl(v.cp) + (v.label ? " (" + v.label + ")" : "") : "";
     }
+    if (i === justScored) cls += " scored";
     if (i === S.ply) cls += " current";
     const span = document.createElement("span");
     span.className = "move " + cls;
     span.title = title;
     span.textContent = san;
+    if (i === S.ply) curEl = span;
 
     if (i % 2 === 0) {
       buf = [String(num) + ".", span];
@@ -612,6 +619,16 @@ function renderMoveList() {
     }
   }
   if (buf.length) appendMoves(el, buf);
+  if (curEl) scrollMoveIntoView(el, curEl);
+  justScored = -1;
+}
+
+function scrollMoveIntoView(container, node) {
+  const cRect = container.getBoundingClientRect();
+  const nRect = node.getBoundingClientRect();
+  const currentTop = nRect.top - cRect.top;
+  const targetTop = cRect.height / 2 - nRect.height / 2;
+  container.scrollTop += currentTop - targetTop;
 }
 
 function appendMoves(el, nodes) {
