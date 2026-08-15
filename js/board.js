@@ -3,7 +3,7 @@ const FILES = "abcdefgh";
 
 const MARK_LAST = "rgba(255, 213, 51, 0.5)";
 const MARK_SELECT = "rgba(118, 160, 255, 0.45)";
-const ANIM_MS = 320;
+export const ANIM_MS = 320;
 const FADE_MS = 190;
 
 const CASTLES = {
@@ -234,7 +234,8 @@ export class Board {
           { transform: to, offset: 1 },
         ],
         { duration: ANIM_MS, easing: "cubic-bezier(0.4, 0, 0.2, 1)" }
-      ).addEventListener("finish", () => g.classList.remove("moving"));
+      );
+      setTimeout(() => g.classList.remove("moving"), ANIM_MS + 30);
     } else {
       g.classList.remove("moving");
       g.style.transform = to;

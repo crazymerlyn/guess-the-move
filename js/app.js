@@ -1,4 +1,4 @@
-import { Board } from "./board.js";
+import { Board, ANIM_MS } from "./board.js";
 import { initEngine, evaluate, prefetch } from "./engine.js";
 import { parsePgnText, fenAfter, sanFor } from "./pgn.js";
 import {
@@ -42,10 +42,15 @@ const S = {
   stats: { correct: 0, guessed: 0, revealed: 0, cpLoss: 0, labels: {} },
   trainAll: false,
   analyzing: false,
+  revealing: true,
 };
 
 let engineOk = false;
 let justScored = -1; // ply index scored in the most recent render, or -1
+let presenting = false; // true while the board is auto-animating a sequence of moves
+let sessionId = 0; // incremented per game load; stale walkers bail out
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function showScreen(name) {
   for (const [key, el] of Object.entries(screens)) {
@@ -224,6 +229,8 @@ function loadGame() {
   S.analyzing = false;
   S.guessUci = null;
   justScored = -1;
+  sessionId += 1;
+  const mySession = sessionId;
 
   board.reset();
   $("game-meta").textContent = "";
@@ -237,9 +244,10 @@ function loadGame() {
     finishGame(false);
     return;
   }
-  S.ply = REVEAL;
-  presentPosition();
+  S.ply = 0;
+  S.revealing = true;
   prefetchAround(REVEAL);
+  presentPosition();
 }
 
 function renderMeta() {
@@ -251,40 +259,55 @@ function renderMeta() {
     <div class="sub">${esc(meta)}</div><div class="sub">${esc(g.opening || "")}${g.eco ? " · " + esc(g.eco) : ""}</div>`;
 }
 
-function presentPosition() {
-  const p = S.ply;
-  if (p >= S.moves.length) {
-    finishGame(true);
-    return;
+async function presentPosition() {
+  if (presenting) return;
+  presenting = true;
+  const mySession = sessionId;
+  try {
+    while (true) {
+      if (sessionId !== mySession) return;
+      const p = S.ply;
+      if (p >= S.moves.length) {
+        finishGame(true);
+        return;
+      }
+      if (p >= REVEAL) S.revealing = false;
+
+      const entry = S.moves[p];
+      boardPos(entry.fen, p > 0 ? lastMoveFromTo(p - 1) : undefined);
+      board.setLegal(entry.legal);
+      board.setLastMove(p > 0 ? lastMoveFromTo(p - 1) : null);
+      board.setSelected(null);
+      S.phase = "guess";
+      S.analyzing = false;
+      S.guessUci = null;
+      $("btn-continue").hidden = true;
+      $("feedback").hidden = true;
+
+      const myTurn = entry.turn === S.myColor && !S.revealing;
+      if (myTurn) {
+        $("btn-reveal").hidden = false;
+        const mvNum = Math.floor(p / 2) + 1;
+        const who = entry.turn === "w" ? "White" : "Black";
+        setStatus(`Move ${mvNum} — ${who} to play. Guess the move!`);
+        renderMoveList();
+        prefetchAround(p);
+        return;
+      }
+
+      // Auto-play this move (opening reveal or opponent's move).
+      $("btn-reveal").hidden = true;
+      if (!S.revealing) {
+        S.verdicts[p] = { cls: "opponent", cp: null, label: null, san: entry.san };
+      }
+      renderMoveList();
+      await wait(ANIM_MS + 120);
+      S.ply = p + 1;
+      S.guessUci = null;
+    }
+  } finally {
+    presenting = false;
   }
-  const entry = S.moves[p];
-  boardPos(entry.fen, p > 0 ? lastMoveFromTo(p - 1) : undefined);
-  board.setLegal(entry.legal);
-  board.setLastMove(p > 0 ? lastMoveFromTo(p - 1) : null);
-  board.setSelected(null);
-  S.phase = "guess";
-  S.analyzing = false;
-  S.guessUci = null;
-  $("btn-continue").hidden = true;
-  $("feedback").hidden = true;
-
-  if (entry.turn !== S.myColor) {
-    autoplayOpponent(p);
-    return;
-  }
-
-  $("btn-reveal").hidden = false;
-  const mvNum = Math.floor(p / 2) + 1;
-  const who = entry.turn === "w" ? "White" : "Black";
-  setStatus(`Move ${mvNum} — ${who} to play. Guess the move!`);
-  renderMoveList();
-  prefetchAround(p);
-}
-
-function autoplayOpponent(p) {
-  S.verdicts[p] = { cls: "opponent", cp: null, label: null, san: S.moves[p].san };
-  S.ply = p + 1;
-  presentPosition();
 }
 
 function lastMoveFromTo(plyIdx) {
@@ -528,7 +551,6 @@ function advance() {
     finishGame(true);
     return;
   }
-  renderMoveList();
   presentPosition();
 }
 
