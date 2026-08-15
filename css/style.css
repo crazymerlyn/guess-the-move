@@ -339,8 +339,14 @@ input[type="file"]::file-selector-button {
 }
 
 #board .piece {
-  transition: transform 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.24s cubic-bezier(0.4, 0, 0.2, 1), scale 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
   filter: url(#piece-shadow);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+#board .piece.moving {
+  scale: 1.12;
 }
 
 #board svg.turn-white .piece-w,

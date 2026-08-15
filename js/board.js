@@ -223,8 +223,19 @@ export class Board {
 
   _place(g, sq, animate) {
     g.style.transition = animate ? "" : "none";
-    g.style.transform = transformFor(sq);
-    if (!animate) void g.getBoundingClientRect();
+    if (animate) {
+      g.classList.add("moving");
+      const finish = () => {
+        g.classList.remove("moving");
+        g.removeEventListener("transitionend", finish);
+      };
+      g.addEventListener("transitionend", finish);
+      g.style.transform = transformFor(sq);
+    } else {
+      g.classList.remove("moving");
+      g.style.transform = transformFor(sq);
+      void g.getBoundingClientRect();
+    }
   }
 
   _removeNode(node, fade) {
