@@ -9,6 +9,15 @@ import {
   formatCpl,
   gameRating,
 } from "./eval.js";
+import {
+  loadLibrary,
+  loadHistory,
+  mergeLibrary,
+  historyFor,
+  recordResult,
+  overallStats,
+  clearAll,
+} from "./store.js";
 
 const REVEAL = 10; // half-moves revealed before guessing starts
 
@@ -68,11 +77,14 @@ async function loadPgn() {
   $("load-pgn").disabled = true;
   setStatus("Parsing PGN…");
   try {
-    S.games = parsePgnText(pgn);
+    const parsed = parsePgnText(pgn);
+    S.games = mergeLibrary(S.games, parsed);
     S.gameIdx = -1;
     showScreen("games");
     renderGameList();
-    setStatus(`Found ${S.games.length} game${S.games.length === 1 ? "" : "s"}`);
+    renderLibrarySummary();
+    const noun = parsed.length === 1 ? "game" : "games";
+    setStatus(`Added ${parsed.length} ${noun}; library now has ${S.games.length}`);
   } catch (e) {
     $("upload-error").textContent = "Failed to parse PGN: " + e.message;
     $("upload-error").hidden = false;
@@ -94,12 +106,72 @@ function renderGameList() {
     const meta = document.createElement("div");
     meta.className = "meta";
     const info = [g.opening, g.event, g.date].filter(Boolean).join(" · ");
-    meta.innerHTML = `<div class="result-badge">${esc(g.result)}</div><div>${esc(info)}</div>`;
+    const badge = document.createElement("div");
+    badge.className = "result-badge";
+    badge.textContent = g.result;
+    const infoEl = document.createElement("div");
+    infoEl.textContent = info;
+    meta.appendChild(badge);
+    meta.appendChild(infoEl);
+    meta.appendChild(perfNode(historyFor(g.id)));
     item.appendChild(names);
     item.appendChild(meta);
     item.addEventListener("click", () => startGame(i));
     list.appendChild(item);
   });
+}
+
+function perfNode(sessions) {
+  const el = document.createElement("div");
+  if (!sessions.length) {
+    el.className = "perf none";
+    el.textContent = "Not played yet";
+    return el;
+  }
+  const best = sessions.reduce((a, b) => (b.pct >= a.pct ? b : a), sessions[0]);
+  const last = sessions[sessions.length - 1];
+  el.className = "perf";
+  el.textContent = `Played ${sessions.length}\u00d7 \u00b7 Best ${best.pct}% (avg ${best.avg}cp) \u00b7 Last ${last.pct}%`;
+  return el;
+}
+
+function renderLibrarySummary() {
+  const st = overallStats();
+  const total = S.games.length;
+  const libInfo = $("library-info");
+  const libStats = $("library-stats");
+  if (st.guessed) {
+    const text = `All-time: <b>${st.games}</b> game${st.games === 1 ? "" : "s"} played \u00b7 <b>${st.pct.toFixed(0)}%</b> accuracy \u00b7 avg <b>${formatCpl(st.avg)}</b> loss`;
+    if (libInfo) libInfo.innerHTML = `Library: <b>${total}</b> game${total === 1 ? "" : "s"} \u00b7 ` + text;
+    if (libStats) libStats.innerHTML = text;
+  } else {
+    const text = `Library: <b>${total}</b> game${total === 1 ? "" : "s"} \u00b7 not played yet`;
+    if (libInfo) libInfo.innerHTML = text;
+    if (libStats) libStats.innerHTML = `Not played yet \u00b7 <b>${total}</b> game${total === 1 ? "" : "s"} in library`;
+  }
+  const summary = $("library-summary");
+  if (summary) summary.hidden = total === 0;
+}
+
+function restoreLibrary() {
+  S.games = loadLibrary();
+  renderLibrarySummary();
+}
+
+function clearLibrary() {
+  const hist = loadHistory();
+  if (!S.games.length && !Object.keys(hist).length) {
+    setStatus("Nothing to clear.");
+    return;
+  }
+  if (!confirm("Remove all saved games and performance history? This cannot be undone.")) return;
+  clearAll();
+  S.games = [];
+  S.gameIdx = -1;
+  renderGameList();
+  renderLibrarySummary();
+  showScreen("upload");
+  setStatus("Library cleared.");
 }
 
 function esc(s) {
@@ -476,7 +548,10 @@ function finishGame(played) {
       <div>Correct guesses: <b>${st.correct}</b> / ${st.guessed} (${rating.pct.toFixed(0)}%)</div>
       <div>Revealed (skipped): ${st.revealed}</div>
       <div>Total centipawn loss: <b>${formatCpl(st.cpLoss)}</b> · Average: ${formatCpl(rating.avg)} per move</div>
-      ${labelRows ? `<div class="sub">${esc(labelRows)}</div>` : ""}`;
+      ${labelRows ? `<div class="sub">${esc(labelRows)}</div>` : ""}
+      <div class="sub">Result saved to your library.</div>`;
+
+    recordResult(S.game.id, st, S.myColor);
 
     const wrong = [];
     S.verdicts.forEach((v, i) => {
@@ -589,5 +664,11 @@ $("btn-next-game").addEventListener("click", () => {
 $("btn-replay").addEventListener("click", () => startGame(S.gameIdx, S.trainAll));
 $("btn-side-white").addEventListener("click", () => chooseSide("w"));
 $("btn-side-black").addEventListener("click", () => chooseSide("b"));
+$("btn-view-library").addEventListener("click", () => {
+  renderGameList();
+  showScreen("games");
+});
+$("btn-clear-library").addEventListener("click", clearLibrary);
 
+restoreLibrary();
 bootEngine();

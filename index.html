@@ -37,6 +37,10 @@
             <input type="file" id="pgn-file" accept=".pgn,.txt" />
             <button id="load-pgn" class="primary">Load games</button>
           </div>
+          <div id="library-summary" class="row" hidden>
+            <span id="library-info" class="hint"></span>
+            <button id="btn-view-library" class="ghost">View library</button>
+          </div>
           <div id="upload-error" class="error" hidden></div>
         </div>
       </section>
@@ -45,9 +49,11 @@
         <div class="panel">
           <div class="row">
             <h2>Games</h2>
+            <div id="library-stats" class="lib-stats"></div>
             <div class="spacer"></div>
             <button id="btn-train-all" class="primary">Train all games</button>
             <button id="btn-back-upload" class="ghost">Load another PGN</button>
+            <button id="btn-clear-library" class="ghost" title="Remove all saved games and performance history">Clear library</button>
           </div>
           <div id="game-list"></div>
         </div>
