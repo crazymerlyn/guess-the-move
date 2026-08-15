@@ -40,7 +40,7 @@ function transformFor(sq) {
 }
 
 function isLight(x, y) {
-  return (x + 1 + (8 - y)) % 2 === 0;
+  return (x + 1 + (8 - y)) % 2 === 1;
 }
 
 export class Board {
